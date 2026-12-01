@@ -27,7 +27,6 @@ $('#disconnect').onclick=()=>work(async()=>{await invoke('disconnect');disconnec
 $('#forget').onclick=()=>{if(!confirm('Forget the saved gateway, token and certificate on this phone?'))return;work(async()=>{await invoke('forget');disconnected();$('#reconnect').hidden=true;$('#endpoint').value='';$('#token').value='';$('#ca').value='';toast('Saved connection removed')})};
 $('#refresh').onclick=()=>work(async()=>{renderHosts(await request('list_projects'));toast('Devices refreshed')});
 all('#dock button').forEach((b,i)=>b.addEventListener('click',()=>{if(!dock)showPage(i)}));
-$('#volume').oninput=()=>$('#volume-value').textContent=$('#volume').value+'%';
 async function oneShot(tool,args,terminal=false){const host=chosen(),startEpoch=epoch,r=await request(tool,{...args,host_id:host});const show=terminal?x=>{$('#terminal-output').textContent=resultText(x)}:showOutput;show(r);const id=deep(r,'run_id');if(!id)return;const kind=tool==='quick_action'?'user_command':tool;for(let n=0;n<60;n++){if(epoch!==startEpoch||selected!==host)return;await new Promise(resolve=>setTimeout(resolve,800));const result=await request(kind+'_result',{host_id:host,run_id:id});show(result);if(!deep(result,'pending')){toast('Command response received');return}}toast('Command still pending. No automatic retry.') }
 $('#context').onchange=()=>resetSession();$('#terminal-select').onchange=syncControls;
 function terminalArgs(){return {context:$('#context').value}}
