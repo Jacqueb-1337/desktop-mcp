@@ -6,8 +6,29 @@ android {
         applicationId 'com.jacqueb.desktopmcp.companion'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 2
+        versionName '0.2.0'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+/* Prism JS is supplied by the local build machine, not vendored into this MIT repository. */
+def prismRoot = findProperty('prismJsDir')
+if (prismRoot) {
+    def src = file(prismRoot)
+    if (!new File(src, 'src/index.js').isFile() || !new File(src, 'LICENSE').isFile()) {
+        throw new GradleException('prismJsDir must point to the Prism JS source checkout')
+    }
+    def out = layout.buildDirectory.dir('generated/prism-ui')
+    android.sourceSets.main.assets.srcDir(out)
+    def bundle = tasks.register('bundlePrism', Sync) {
+        into(out)
+        from(new File(src, 'src')) {
+            into('ui/prism')
+            include '**/*.js', '**/*.css'
+            exclude '**/*.bak', '**/*.pre-012.js'
+        }
+        from(new File(src, 'LICENSE')) { into('ui/prism') }
+    }
+    tasks.named('preBuild').configure { dependsOn(bundle) }
 }
