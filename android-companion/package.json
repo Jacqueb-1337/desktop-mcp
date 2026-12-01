@@ -1,0 +1,6 @@
+{
+  "name": "desktop-mcp-companion-tests",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test tests/action-engine.test.mjs" }
+}
