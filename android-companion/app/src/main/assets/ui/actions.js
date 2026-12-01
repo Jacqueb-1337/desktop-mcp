@@ -197,7 +197,8 @@ export function createDashboard({request,invoke,toast,isBusy}){
     const tool=contexts[d.context];if(!tool)throw Error('Invalid command context');
     const template=kind==='read'?d.read:d.type==='toggle'?(values.value?d.on:d.off):d.command;
     if(!template)throw Error('No command configured');
-    const command=interpolate(template,d,values);
+    let command=interpolate(template,d,values);
+    if(!d.id.startsWith('custom-')&&d.platform==='windows')command="$ErrorActionPreference='Stop'; "+command;
     return {tool,resultTool:tool+'_result',args:{command}};
   }
   async function execute(v,kind,values={},automatic=false){
@@ -236,7 +237,7 @@ export function createDashboard({request,invoke,toast,isBusy}){
         if(!st.formatted)st.formatted='—';
       }
     }catch(e){st.status='error';st.message=e.message||'Request failed'}
-    finally{running.delete(k);refreshView(v);schedule()}
+    finally{running.delete(k);if(automatic&&st.status!=='success'){live=false;renderCatalog();toast('Live refresh paused: '+(st.message||st.status),true)}refreshView(v);schedule()}
   }
   function schedule(){
     clearTimeout(timer);if(!active||document.hidden||!live||editing||!online)return;
@@ -351,5 +352,5 @@ export function createDashboard({request,invoke,toast,isBusy}){
     },'quiet'));
     if(!editor.open)editor.showModal();
   }
-  return {load,host,page};
+  return {load,host,page,sync};
 }
