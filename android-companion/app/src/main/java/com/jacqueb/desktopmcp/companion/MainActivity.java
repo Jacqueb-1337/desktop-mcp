@@ -22,6 +22,7 @@ public final class MainActivity extends Activity {
     private final ArrayList<JSONObject> hosts=new ArrayList<>();
     private final ArrayList<String> terminalIds=new ArrayList<>();
     private boolean busy=false, polling=false, destroyed=false;
+    private long selectionEpoch=0;
     private long offset=0;
     private String activeTerminal="", activeHost="", activeContext="";
     private final int ink=Color.rgb(227,234,244), panel=Color.rgb(24,32,43), background=Color.rgb(13,18,25);
@@ -49,7 +50,7 @@ public final class MainActivity extends Activity {
     private Spinner spinner(String... values){Spinner s=new Spinner(this);body.addView(s);options(s,Arrays.asList(values));return s;}
     private void options(Spinner s,List<String> v){ArrayAdapter<String>a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,v);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);}
     private void setup(){
-        polling=false;client=null;page("Desktop MCP");
+        clearTerminal();client=null;devices=null;contexts=null;terminals=null;console=null;page("Desktop MCP");
         label("Connect through your existing private WireGuard network. Credentials are not saved by this preview.",15);
         EditText endpoint=field("https://gateway-host:port/mcp",false);
         EditText token=field("Phone controller token",false);token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -62,11 +63,12 @@ public final class MainActivity extends Activity {
         });
     }
     private void submit(Job job,Done done){
-        if(busy||destroyed)return;busy=true;status.setText("Contacting gateway…");
+        if(busy||destroyed)return;busy=true;setSelectorsEnabled(false);status.setText("Contacting gateway…");
         worker.execute(()->{try{JSONObject result=job.run();ui.post(()->{
-            if(destroyed)return;busy=false;try{status.setText("Gateway responded");done.accept(result);}catch(Exception ex){status.setText("Error: "+ex.getMessage());}
-        });}catch(Exception ex){ui.post(()->{if(!destroyed){busy=false;status.setText("Error: "+ex.getMessage());}});}});
+            if(destroyed)return;busy=false;setSelectorsEnabled(true);try{status.setText("Gateway responded");done.accept(result);}catch(Exception ex){status.setText("Error: "+ex.getMessage());}
+        });}catch(Exception ex){ui.post(()->{if(!destroyed){busy=false;setSelectorsEnabled(true);polling=false;status.setText("Error: "+ex.getMessage());}});}});
     }
+    private void setSelectorsEnabled(boolean enabled){if(devices!=null)devices.setEnabled(enabled);if(contexts!=null)contexts.setEnabled(enabled);if(terminals!=null)terminals.setEnabled(enabled);}
     private String host() throws Exception {int i=devices.getSelectedItemPosition();if(i<0||i>=hosts.size())throw new Exception("Select a PC first");JSONObject h=hosts.get(i);if(!h.optBoolean("connected"))throw new Exception("Selected PC is offline");return h.getString("host_id");}
     private String context(){return String.valueOf(contexts.getSelectedItem());}
     private JSONObject args(String h,Object... fields)throws JSONException{JSONObject j=obj("host_id",h,"workspace_id","default","request_id",UUID.randomUUID().toString());for(int i=0;i<fields.length;i+=2)j.put((String)fields[i],fields[i+1]);return j;}
@@ -76,7 +78,7 @@ public final class MainActivity extends Activity {
         for(int i=0;i<a.length();i++){JSONObject h=a.getJSONObject(i);hosts.add(h);names.add(h.optString("nickname",h.optString("host_id"))+(h.optBoolean("connected")?"  • Online":"  • Offline"));}
         options(devices,names);clearTerminal();status.setText(names.size()+" paired PCs");
     }
-    private void clearTerminal(){polling=false;activeTerminal="";activeHost="";activeContext="";offset=0;terminalIds.clear();if(terminals!=null)options(terminals,Collections.emptyList());if(console!=null)console.setText("");}
+    private void clearTerminal(){selectionEpoch++;polling=false;activeTerminal="";activeHost="";activeContext="";offset=0;terminalIds.clear();if(terminals!=null)options(terminals,Collections.emptyList());if(console!=null)console.setText("");}
     private void dashboard(){
         page("Desktop MCP");status=label("Connected",14);
         devices=spinner();button("Refresh devices",()->submit(()->client.call("list_projects",new JSONObject()),this::showHosts));
@@ -100,7 +102,7 @@ public final class MainActivity extends Activity {
         button("Run in terminal",()->{
             if(!bound())return;
             String c=command.getText().toString();if(c.trim().isEmpty()||c.length()>2000){status.setText("Enter a command of up to 2000 characters");return;}
-            tool("terminal_run",r->{display(r);command.setText("");startPoll();},"context",activeContext,"terminal_id",activeTerminal,"command",c);
+            tool("terminal_run",r->{command.setText("");startPoll();},"context",activeContext,"terminal_id",activeTerminal,"command",c);
         });
         button("Run one-shot command",()->{String c=command.getText().toString(),ctx=context();if(!c.trim().isEmpty())oneShot(ctx.equals("system")?"admin_command":ctx.equals("user")?"user_command":"elevated_user_command",c);});
         button("Close terminal",()->{if(!bound())return;new AlertDialog.Builder(this).setTitle("Close remote terminal?").setMessage("This terminates its process tree.").setPositiveButton("Close",(d,w)->tool("terminal_close",r->{polling=false;display(r);activeTerminal="";},"context",activeContext,"terminal_id",activeTerminal)).setNegativeButton("Cancel",null).show();});
@@ -129,15 +131,15 @@ public final class MainActivity extends Activity {
         },1000);
     }
     private void showTerminals(JSONObject r){Object a=find(r,"terminals");if(!(a instanceof JSONArray)){display(r);return;}terminalIds.clear();ArrayList<String> titles=new ArrayList<>();JSONArray arr=(JSONArray)a;for(int i=0;i<arr.length();i++){JSONObject t=arr.optJSONObject(i);if(t!=null){String id=t.optString("terminal_id");terminalIds.add(id);titles.add(t.optString("state")+" · "+id);}}options(terminals,titles);display(r);}
-    private void attach(){try{int i=terminals.getSelectedItemPosition();if(i<0||i>=terminalIds.size())throw new Exception("Select a terminal");activeHost=host();activeContext=context();activeTerminal=terminalIds.get(i);offset=0;console.setText("");startPoll();}catch(Exception ex){status.setText(ex.getMessage());}}
+    private void attach(){if(busy)return;try{int i=terminals.getSelectedItemPosition();if(i<0||i>=terminalIds.size())throw new Exception("Select a terminal");selectionEpoch++;polling=false;activeHost=host();activeContext=context();activeTerminal=terminalIds.get(i);offset=0;console.setText("");startPoll();}catch(Exception ex){status.setText(ex.getMessage());}}
     private boolean bound(){try{if(activeTerminal.isEmpty()||!host().equals(activeHost)||!context().equals(activeContext))throw new Exception("Attach a terminal for this PC and context");return true;}catch(Exception ex){status.setText(ex.getMessage());return false;}}
     private void startPoll(){if(polling)return;polling=true;ui.postDelayed(this::poll,500);}
     private void poll(){
         if(!polling||destroyed)return;if(!bound()){polling=false;return;}
         if(busy){ui.postDelayed(this::poll,500);return;}
-        final String t=activeTerminal,h=activeHost,ctx=activeContext;
+        final String t=activeTerminal,h=activeHost,ctx=activeContext;final long epoch=selectionEpoch;
         try{JSONObject a=args(h,"context",ctx,"terminal_id",t,"offset",offset);submit(()->client.call("terminal_read",a),r->{
-            if(!t.equals(activeTerminal)||!h.equals(activeHost)||!ctx.equals(activeContext)){polling=false;return;}
+            if(epoch!=selectionEpoch||!t.equals(activeTerminal)||!h.equals(activeHost)||!ctx.equals(activeContext))return;
             Object next=find(r,"next_offset"),out=find(r,"output");
             if(!(next instanceof Number)){polling=false;display(r);return;}offset=((Number)next).longValue();
             String previous=console.getText().toString();String combined=previous+(Boolean.TRUE.equals(find(r,"truncated"))?"\n[Earlier output expired]\n":"")+(out==null?"":out.toString());console.setText(combined.substring(Math.max(0,combined.length()-100000)));
