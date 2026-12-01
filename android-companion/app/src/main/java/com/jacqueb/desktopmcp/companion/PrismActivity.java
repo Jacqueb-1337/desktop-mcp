@@ -27,6 +27,7 @@ public final class PrismActivity extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     // Only worker accesses the authenticated client and returned host registry.
     private McpClient client;
+    private ConnectionStore connectionStore;
     private final Map<String,JSONObject> hosts=new HashMap<>();
     private WebView web;
     private volatile boolean destroyed=false;
@@ -34,6 +35,7 @@ public final class PrismActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        connectionStore=new ConnectionStore(this);
         getWindow().setStatusBarColor(Color.rgb(10,16,28));
         getWindow().setNavigationBarColor(Color.rgb(10,16,28));
         web=new WebView(this);
@@ -181,8 +183,21 @@ public final class PrismActivity extends Activity {
                 JSONObject config=new JSONObject(raw);
                 McpClient candidate=new McpClient(PrismActivity.this,config.getString("endpoint"),config.getString("token"),config.getString("ca"));
                 client=candidate;
-                try{return refresh();}catch(Exception e){client=null;hosts.clear();throw e;}
+                try{JSONObject result=refresh();connectionStore.save(config);return result;}catch(Exception e){client=null;hosts.clear();throw e;}
             });
+        }
+        @JavascriptInterface public void restore(String id){
+            if(!validCall(id,""))return;
+            enqueue(id,()->{
+                JSONObject config=connectionStore.load();
+                if(config==null)return json("saved",false);
+                client=new McpClient(PrismActivity.this,config.getString("endpoint"),config.getString("token"),config.getString("ca"));
+                try{return refresh().put("saved",true);}catch(Exception e){client=null;hosts.clear();throw e;}
+            });
+        }
+        @JavascriptInterface public void forget(String id){
+            if(!validCall(id,""))return;
+            enqueue(id,()->{client=null;hosts.clear();connectionStore.forget();return json("forgotten",true);});
         }
         @JavascriptInterface public void disconnect(String id){
             if(!validCall(id,""))return;
