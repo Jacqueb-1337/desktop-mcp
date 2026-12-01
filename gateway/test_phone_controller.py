@@ -1,5 +1,6 @@
 import unittest
-from phone_controller import authorize, filter_projects
+from ipaddress import IPv4Address
+from phone_controller import authorize, filter_projects, valid_vpn_pair
 
 A = "a" * 32
 B = "b" * 32
@@ -7,6 +8,11 @@ def request(name, args):
     return {"jsonrpc":"2.0", "id":"test", "method":"tools/call", "params":{"name":name,"arguments":args}}
 
 class PhoneControllerTests(unittest.TestCase):
+    def test_private_tailscale_address_pair(self):
+        self.assertTrue(valid_vpn_pair(IPv4Address("100.64.10.1"), IPv4Address("100.100.10.2")))
+        self.assertTrue(valid_vpn_pair(IPv4Address("10.93.42.1"), IPv4Address("10.93.42.2")))
+        for invalid in ("127.0.0.1", "8.8.8.8", "169.254.0.1", "100.64.10.1", "192.168.1.2"):
+            self.assertFalse(valid_vpn_pair(IPv4Address("100.64.10.1"), IPv4Address(invalid)))
     def test_reuses_gateway_command_shape(self):
         name, req = authorize(request("terminal_run", {"host_id":A,"workspace_id":"default","command":"pwd","terminal_id":"example","context":"user"}), {A})
         self.assertEqual(name,"terminal_run")
