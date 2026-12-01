@@ -111,8 +111,8 @@ public final class MainActivity extends Activity {
         devices.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int i,long id){clearTerminal();}public void onNothingSelected(AdapterView<?> p){clearTerminal();}});
         contexts.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int i,long id){clearTerminal();}public void onNothingSelected(AdapterView<?> p){clearTerminal();}});
     }
-    private static String psQuote(String s){return "'"+s.replace("'","''")+"'";}
-    private static String volumeScript(int v){
+    static String psQuote(String s){return "'"+s.replace("'","''")+"'";}
+    static String volumeScript(int v){
         return "Add-Type -TypeDefinition @'\nusing System; using System.Runtime.InteropServices;\n"+
         "[ComImport,Guid(\"BCDE0395-E52F-467C-8E3D-C4579291692E\")] class MMDeviceEnumerator {}\n"+
         "[ComImport,Guid(\"A95664D2-9614-4F35-A746-DE8DB63617E6\"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IEnum { void Skip(); void GetDefaultAudioEndpoint(int f,int r,out IDevice d); }\n"+
