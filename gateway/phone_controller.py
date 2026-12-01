@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Private WireGuard controller ingress. Same MCP dispatcher; separate scoped token."""
+"""Private VPN controller ingress. Same MCP dispatcher; separate scoped token."""
 import argparse
 import hmac
 import http.client
@@ -22,6 +22,16 @@ TOOLS = {
     "terminal_run", "terminal_read", "terminal_close",
 }
 HOST = re.compile(r"[a-f0-9]{32}")
+TAILNET = ipaddress.IPv4Network("100.64.0.0/10")
+
+def valid_vpn_pair(bind, phone):
+    # Tailscale uses RFC 6598 shared addresses (not classified as private by ipaddress).
+    if bind == phone or any(a.is_loopback or a.is_unspecified or a.is_multicast or a.is_link_local or a.is_reserved for a in (bind, phone)):
+        return False
+    if bind in TAILNET or phone in TAILNET:
+        return bind in TAILNET and phone in TAILNET
+    return any(bind in net and phone in net for net in map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+
 
 
 def authorize(req, hosts):
@@ -181,9 +191,9 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--bind", required=True, help="Explicit WireGuard interface IPv4 address")
-    p.add_argument("--phone-ip", required=True, help="Assigned phone WireGuard peer IPv4")
-    p.add_argument("--port", type=int, default=19876)
+    p.add_argument("--bind", required=True, help="Explicit private VPN interface IPv4 address")
+    p.add_argument("--phone-ip", required=True, help="Assigned phone VPN peer IPv4")
+    p.add_argument("--port", type=int, default=19877)
     p.add_argument("--authority", required=True, help="Phone-facing certificate hostname and port")
     p.add_argument("--cert", required=True)
     p.add_argument("--key", required=True)
@@ -194,8 +204,8 @@ def main():
     p.add_argument("--host", action="append", required=True, help="Allowed paired host ID; repeat as needed")
     cfg = p.parse_args()
     bind, phone = ipaddress.IPv4Address(cfg.bind), ipaddress.IPv4Address(cfg.phone_ip)
-    if not bind.is_private or bind.is_loopback or bind.is_unspecified or not phone.is_private or phone.is_loopback or phone.is_unspecified or bind == phone:
-        p.error("distinct private non-loopback WireGuard addresses required")
+    if not valid_vpn_pair(bind, phone):
+        p.error("distinct addresses in the same private VPN address family required")
     if not 1 <= cfg.port <= 65535 or not 1 <= cfg.upstream_port <= 65535 or not all(HOST.fullmatch(h) for h in cfg.host):
         p.error("invalid port or host ID")
     cfg.hosts = frozenset(cfg.host)
