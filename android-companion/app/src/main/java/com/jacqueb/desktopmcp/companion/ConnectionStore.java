@@ -15,10 +15,14 @@ import javax.crypto.spec.GCMParameterSpec;
 
 /** App-private encrypted connection profile. Never exports the decrypted token to the UI. */
 final class ConnectionStore {
-    private static final String ALIAS="dmcp.connection.v1";
-    private static final byte[] AAD="dmcp-connection-profile-v1".getBytes(StandardCharsets.UTF_8);
+    private final String ALIAS;
+    private final byte[] AAD;
     private final SharedPreferences prefs;
-    ConnectionStore(Context context){prefs=context.getSharedPreferences("secure_connection",Context.MODE_PRIVATE);}
+    ConnectionStore(Context context){this(context,"secure_connection","dmcp.connection.v1","dmcp-connection-profile-v1");}
+    ConnectionStore(Context context,String name,String alias,String purpose){
+        prefs=context.getSharedPreferences(name,Context.MODE_PRIVATE);
+        ALIAS=alias;AAD=purpose.getBytes(StandardCharsets.UTF_8);
+    }
     private SecretKey key(boolean create)throws Exception{
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
         if(ks.containsAlias(ALIAS))return (SecretKey)ks.getKey(ALIAS,null);
