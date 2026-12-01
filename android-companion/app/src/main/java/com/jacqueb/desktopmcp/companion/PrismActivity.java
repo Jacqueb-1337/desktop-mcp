@@ -27,7 +27,7 @@ public final class PrismActivity extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     // Only worker accesses the authenticated client and returned host registry.
     private McpClient client;
-    private ConnectionStore connectionStore;
+    private ConnectionStore connectionStore,actionStore;
     private final Map<String,JSONObject> hosts=new HashMap<>();
     private WebView web;
     private volatile boolean destroyed=false;
@@ -36,17 +36,29 @@ public final class PrismActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         connectionStore=new ConnectionStore(this);
+        actionStore=new ConnectionStore(this,"secure_actions","dmcp.actions.v1","dmcp-actions-v1");
         getWindow().setStatusBarColor(Color.rgb(10,16,28));
         getWindow().setNavigationBarColor(Color.rgb(10,16,28));
+        android.widget.FrameLayout safeRoot=new android.widget.FrameLayout(this);
+        safeRoot.setBackgroundColor(Color.rgb(10,16,28));
         web=new WebView(this);
         web.setBackgroundColor(Color.rgb(10,16,28));
-        web.setOnApplyWindowInsetsListener((v,insets)->{
+        safeRoot.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        if(Build.VERSION.SDK_INT>=30){
+            getWindow().setDecorFitsSystemWindows(false);
+            if(getWindow().getInsetsController()!=null)getWindow().getInsetsController().setSystemBarsAppearance(0,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        }else getWindow().getDecorView().setSystemUiVisibility(
+            android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE|android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        safeRoot.setOnApplyWindowInsetsListener((v,insets)->{
             if(Build.VERSION.SDK_INT>=30){
                 android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
                 android.graphics.Insets ime=insets.getInsets(WindowInsets.Type.ime());
                 v.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,ime.bottom));
-            }else v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
-            return insets;
+                return WindowInsets.CONSUMED;
+            }
+            v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+            return insets.consumeSystemWindowInsets();
         });
         WebSettings settings=web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -82,7 +94,7 @@ public final class PrismActivity extends Activity {
         });
         web.setWebChromeClient(new WebChromeClient());
         web.addJavascriptInterface(new Bridge(),"DesktopMcp");
-        setContentView(web);web.requestApplyInsets();web.loadUrl(ORIGIN+"/index.html");
+        setContentView(safeRoot);safeRoot.requestApplyInsets();web.loadUrl(ORIGIN+"/index.html");
     }
     private static WebResourceResponse denied(){
         return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
@@ -166,6 +178,12 @@ public final class PrismActivity extends Activity {
                     int v=input.getInt("volume");
                     if(v<0||v>100)throw new Exception("Invalid volume");
                     args.put("command",MainActivity.volumeScript(v));break;
+                case "volume_state":
+                    args.put("command",AudioActions.script("volume_state",0));break;
+                case "mute_state":
+                    args.put("command",AudioActions.script("mute_state",0));break;
+                case "mute":
+                    args.put("command",AudioActions.script("mute",input.getBoolean("muted")?1:0));break;
                 case "status":
                     args.put("command","Get-CimInstance Win32_OperatingSystem | Select Caption,LastBootUpTime,FreePhysicalMemory; Get-PSDrive -PSProvider FileSystem");break;
                 case "message":
@@ -206,6 +224,20 @@ public final class PrismActivity extends Activity {
         @JavascriptInterface public void call(String id,String name,String raw){
             if(!validCall(id,raw)||name==null||name.length()>60)return;
             enqueue(id,()->dispatch(name,new JSONObject(raw)));
+        }
+        @JavascriptInterface public void loadActions(String id){
+            if(!validCall(id,""))return;
+            enqueue(id,()->{JSONObject data=actionStore.load();return data==null?json("version",1,"layouts",new JSONObject(),"custom",new JSONArray()):data;});
+        }
+        @JavascriptInterface public void saveActions(String id,String raw){
+            if(destroyed||id==null||!id.matches("[0-9]{1,12}")||raw==null)return;
+            if(raw.getBytes(StandardCharsets.UTF_8).length>262144){error(id,"Dashboard exceeds 256 KiB storage limit");return;}
+            enqueue(id,()->{
+                JSONObject data=new JSONObject(raw);
+                if(data.optInt("version")!=1||data.optJSONObject("layouts")==null||data.optJSONArray("custom")==null)
+                    throw new Exception("Invalid dashboard data");
+                actionStore.save(data);return json("saved",true);
+            });
         }
         @JavascriptInterface public void requestPermissions(String id,String raw){
             if(!validCall(id,raw))return;
