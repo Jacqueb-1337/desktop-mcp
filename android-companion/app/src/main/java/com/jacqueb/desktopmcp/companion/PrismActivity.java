@@ -19,8 +19,8 @@ import java.util.concurrent.*;
 /** Bundled UI only. The existing native MCP client owns TLS, authentication and transport. */
 public final class PrismActivity extends Activity {
     private static final String ORIGIN="https://dmcp-ui.invalid";
-    private static final Set<String> CONTEXTS=Set.of("user","system","elevated_user");
-    private static final Set<String> GRANTS=Set.of("user_command","admin_command","elevated_user_command",
+    private static final Set<String> CONTEXTS=set("user","system","elevated_user");
+    private static final Set<String> GRANTS=set("user_command","admin_command","elevated_user_command",
         "process_spawn_detached","git_status","fs_read","fs_list","fs_search","fs_batch","git_diff",
         "use_repository","git_snapshot","patch_prepare","patch_review","patch_status","patch_apply","git_commit_patch","system_volume_status");
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -78,6 +78,7 @@ public final class PrismActivity extends Activity {
                 }catch(IOException e){return new WebResourceResponse("text/plain","UTF-8",404,"Not Found",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
             }
         });
+        web.setWebChromeClient(new WebChromeClient());
         web.addJavascriptInterface(new Bridge(),"DesktopMcp");
         setContentView(web);web.requestApplyInsets();web.loadUrl(ORIGIN+"/index.html");
     }
@@ -87,6 +88,7 @@ public final class PrismActivity extends Activity {
     @Override protected void onDestroy(){
         destroyed=true;worker.shutdownNow();if(web!=null){web.removeJavascriptInterface("DesktopMcp");web.destroy();web=null;}super.onDestroy();
     }
+    private static Set<String> set(String... values){return new HashSet<>(Arrays.asList(values));}
     private interface Work { JSONObject run() throws Exception; }
     private static JSONObject json(Object... entries)throws JSONException{
         JSONObject result=new JSONObject();for(int i=0;i<entries.length;i+=2)result.put((String)entries[i],entries[i+1]);return result;
@@ -151,9 +153,9 @@ public final class PrismActivity extends Activity {
                 case "terminal_close":args.put("terminal_id",uuid(input.getString("terminal_id")));break;
                 default:throw new Exception("Unsupported terminal operation");
             }
-        }else if(Set.of("user_command","admin_command","elevated_user_command").contains(name)){
+        }else if(set("user_command","admin_command","elevated_user_command").contains(name)){
             args.put("command",command(input.getString("command")));
-        }else if(Set.of("user_command_result","admin_command_result","elevated_user_command_result").contains(name)){
+        }else if(set("user_command_result","admin_command_result","elevated_user_command_result").contains(name)){
             args.put("run_id",uuid(input.getString("run_id")));
         }else if("quick_action".equals(name)){
             name="user_command";String action=input.getString("action");
@@ -198,7 +200,7 @@ public final class PrismActivity extends Activity {
                     JSONObject input=new JSONObject(raw);
                     String host=validId(input.getString("host_id"));
                     String duration=input.getString("duration");
-                    if(!Set.of("15m","45m","1h","4h","permanent").contains(duration))throw new Exception("Invalid duration");
+                    if(!set("15m","45m","1h","4h","permanent").contains(duration))throw new Exception("Invalid duration");
                     JSONArray selections=input.getJSONArray("capabilities");
                     LinkedHashSet<String> capabilities=new LinkedHashSet<>();
                     for(int i=0;i<selections.length();i++){
@@ -213,6 +215,9 @@ public final class PrismActivity extends Activity {
                         .setNegativeButton("Cancel",(d,w)->error(id,"Request canceled"))
                         .setPositiveButton("Send requests",(d,w)->enqueue(id,()->{
                             target(input);JSONArray results=new JSONArray();
+                            JSONArray enabled=hosts.get(host).optJSONArray("tools");
+                            Set<String> supported=new HashSet<>();if(enabled!=null)for(int i=0;i<enabled.length();i++)supported.add(enabled.optString(i));
+                            for(String cap:capabilities)if(!supported.contains(cap))throw new Exception("Gateway policy does not enable "+cap+" on the selected PC");
                             for(String cap:capabilities){
                                 try{
                                     JSONObject args=target(input).put("capability",cap).put("duration",duration);
