@@ -7,7 +7,7 @@
 <label for="endpoint">Gateway</label><input id="endpoint" type="url" placeholder="https://host:port/mcp" autocomplete="off" spellcheck="false">
 <label for="token">Controller token</label><input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Phone-specific token">
 <label for="ca">Gateway CA</label><textarea id="ca" rows="3" placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false"></textarea>
-<button class="primary" id="connect">Connect securely</button><p class="muted tiny">Connect to your private VPN first. Credentials stay in native memory for this session.</p></div></section>
+<button class="primary" id="connect">Connect securely</button><button class="secondary" id="reconnect" hidden>Reconnect saved gateway</button><button class="quiet" id="forget">Forget saved connection</button><p class="muted tiny">Connect to your private VPN first. Your connection is encrypted on this device.</p></div></section>
 <section id="dashboard" hidden>
 <div class="target-bar card"><span class="dot" id="target-dot"></span><div><small>ACTIVE COMPUTER</small><strong id="target-name">Select a computer</strong></div><button id="refresh" class="icon-button" aria-label="Refresh devices">↻</button></div>
 <section class="page" data-page="0"><p class="eyebrow">YOUR NETWORK</p><h1>Devices</h1><p class="subtitle" id="device-summary">Paired computers</p><div id="devices" class="device-list"></div></section>
