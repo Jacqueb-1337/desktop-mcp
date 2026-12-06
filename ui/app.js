@@ -327,8 +327,9 @@ async function refreshPairing() {
       throw new Error("Invalid device identity");
     }
     status.textContent = identity.host_id;
-    code.value = "DM1-" + identity.public_key;
-    copy.disabled = false;
+    code.value = pairingState.registration_code || "";
+    code.placeholder = code.value ? "" : "WireGuard registration unavailable. Complete setup first.";
+    copy.disabled = !code.value;
     const parent = $("pair-peers");
     parent.replaceChildren();
     const peers = pairingState.peers || [];

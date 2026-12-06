@@ -293,9 +293,36 @@ fn pairing_call(state: State<'_, AppState>, method: &str, payload: Value) -> Res
     local_agent::request(dir, method, payload)
 }
 
+#[cfg(any(windows, test))]
+fn validated_registration(raw: &str, identity: &str) -> Option<String> {
+    if identity.len() != 64 || !identity.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return None;
+    }
+    let code = raw.trim();
+    let prefix = format!("DMW1:DM1-{identity}:");
+    let key = code.strip_prefix(&prefix)?.as_bytes();
+    if key.len() != 44 || key[43] != b'=' ||
+        !key[..43].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'+' || *b == b'/') ||
+        !b"AEIMQUYcgkosw048".contains(&key[42]) ||
+        key[..43].iter().all(|b| *b == b'A') {
+        return None;
+    }
+    Some(code.to_owned())
+}
+
 #[tauri::command]
 fn get_pairing_state(state: State<'_, AppState>) -> Result<Value, String> {
-    pairing_call(state, "pair_list", json!({}))
+    let dir = state.file.parent().ok_or("Missing application config directory")?;
+    let mut result = local_agent::request(dir, "pair_list", json!({}))?;
+    #[cfg(windows)]
+    {
+        let registration = fs::read_to_string(dir.join("wireguard-registration.txt")).ok()
+            .and_then(|raw| {
+                validated_registration(&raw, result["identity"]["public_key"].as_str()?)
+            });
+        result["registration_code"] = json!(registration);
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -647,4 +674,16 @@ mod tests {
         assert_eq!(s.approval_mode, "ask");
         assert!(s.ask_destructive);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn registration_requires_matching_identity_and_valid_wireguard_key() {
+    let id = "a".repeat(64);
+    let code = format!("DMW1:DM1-{id}:{}E=", "B".repeat(42));
+    assert_eq!(validated_registration(&format!("{code}\n"), &id), Some(code.clone()));
+    assert_eq!(validated_registration(&code, &"b".repeat(64)), None);
+    assert_eq!(validated_registration(&format!("DM1-{id}"), &id), None);
+    assert_eq!(validated_registration(&code.replace("E=", "F="), &id), None);
+    assert_eq!(validated_registration(&format!("DMW1:DM1-{id}:{}=", "A".repeat(43)), &id), None);
 }
