@@ -22,6 +22,7 @@ pub type Dispatch =
 pub struct Config {
     token: String,
     pub authority: String,
+    scoped_token_file: Option<std::path::PathBuf>,
 }
 impl Config {
     pub fn load(path: &Path, authority: String) -> Result<Self, String> {
@@ -50,7 +51,7 @@ impl Config {
         {
             return Err("INVALID_MCP_AUTHORITY".into());
         }
-        Ok(Self { token, authority })
+        Ok(Self { token, authority, scoped_token_file: std::env::var_os("DESKTOP_MCP_LOCALCHAT_TOKEN_FILE").map(Into::into) })
     }
 }
 
@@ -516,6 +517,26 @@ fn legacy(
     }
     (status, body)
 }
+fn bearer_matches(supplied: &str, token: &str) -> bool {
+    let expected = format!("Bearer {token}");
+    supplied.len() == expected.len() && supplied.bytes().zip(expected.bytes()).fold(0u8, |a,(x,y)| a | (x ^ y)) == 0
+}
+fn scoped_token(path: &Path) -> Option<String> {
+    #[cfg(windows)]
+    crate::windows_acl::verify_private(path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::symlink_metadata(path).ok()?;
+        if !m.is_file() || m.mode() & 0o077 != 0 || m.uid() != unsafe { libc::geteuid() } { return None; }
+    }
+    let token = String::from_utf8(crate::secure_file(path).ok()?).ok()?.trim().to_string();
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+    Some(token)
+}
+fn scoped_tool(name: &str) -> bool {
+    matches!(name, "list_projects" | "git_status" | "git_diff" | "fs_read" | "fs_search" | "fs_list")
+}
 fn process(
     http: Http,
     cfg: &Config,
@@ -537,16 +558,9 @@ fn process(
         .get("authorization")
         .map(String::as_str)
         .unwrap_or("");
-    let expected = format!("Bearer {}", cfg.token);
-    if supplied.len() != expected.len()
-        || supplied
-            .bytes()
-            .zip(expected.bytes())
-            .fold(0u8, |a, (x, y)| a | (x ^ y))
-            != 0
-    {
-        return (401, None);
-    }
+    let primary = bearer_matches(supplied, &cfg.token);
+    let scoped = !primary && cfg.scoped_token_file.as_deref().and_then(scoped_token).is_some_and(|t| bearer_matches(supplied, &t));
+    if !primary && !scoped { return (401, None); }
     if http.path != "/mcp" {
         return (404, None);
     }
@@ -574,6 +588,16 @@ fn process(
     }
     match serde_json::from_slice::<Value>(&http.body) {
         Ok(v) => {
+            if scoped {
+                let method = v["method"].as_str().unwrap_or("");
+                let allowed = match method {
+                    "initialize" | "notifications/initialized" | "server/discover" | "ping" | "tools/list" => true,
+                    "tools/call" => v["params"]["name"].as_str().is_some_and(scoped_tool),
+                    _ => false,
+                };
+                if !allowed { return (403, Some(error(&v["id"], -32001, "Client scope denied"))); }
+            }
+            let listing = scoped && v["method"] == "tools/list";
             let modern = v
                 .pointer("/params/_meta/io.modelcontextprotocol~1protocolVersion")
                 .is_some();
@@ -581,11 +605,17 @@ fn process(
                 .headers
                 .get("mcp-protocol-version")
                 .is_some_and(|v| matches!(v.as_str(), "2025-11-25" | "2025-06-18"));
-            if !modern && (v["method"] == "initialize" || legacy_version) {
+            let (status, mut reply) = if !modern && (v["method"] == "initialize" || legacy_version) {
                 legacy(v, &http.headers, dispatch, alive)
             } else {
                 rpc(v, &http.headers, dispatch, alive)
+            };
+            if listing {
+                if let Some(tools) = reply.as_mut().and_then(|r|r["result"]["tools"].as_array_mut()) {
+                    tools.retain(|t| t["name"].as_str().is_some_and(scoped_tool));
+                }
             }
+            (status, reply)
         }
         Err(_) => (400, Some(error(&Value::Null, -32700, "Parse error"))),
     }
@@ -832,7 +862,7 @@ mod tests {
             let _guard = gate.1.wait_timeout_while(lock, Duration::from_secs(8), |v| !*v).unwrap();
             Ok(json!({"simulated":true}))
         });
-        start_listener(listener, tls, Config { token: token.clone(), authority: authority.clone() }, dispatch).unwrap();
+        start_listener(listener, tls, Config { token: token.clone(), authority: authority.clone(), scoped_token_file: None }, dispatch).unwrap();
         let workers: Vec<_> = (1..=3).map(|id| {
             let (client, token, authority) = (client.clone(), token.clone(), authority.clone());
             thread::spawn(move || {
@@ -901,11 +931,34 @@ mod tests {
         r["params"] = json!({});
         assert_eq!(rpc(r, &headers(), &dispatch(), &|| true).0, 400);
     }
+    #[cfg(unix)]
+    #[test]
+    fn scoped_controller() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("token");
+        let t = "cd".repeat(32);
+        std::fs::write(&p,&t).unwrap();
+        std::fs::set_permissions(&p,std::fs::Permissions::from_mode(0o600)).unwrap();
+        let cfg = Config{token:"ab".repeat(32),authority:"localhost:1234".into(),scoped_token_file:Some(p.clone())};
+        let send = |secret:&str,method:&str,params:Value| {
+            let h = [("host",cfg.authority.clone()),("authorization",format!("Bearer {secret}")),("accept","application/json, text/event-stream".into()),("content-type","application/json".into()),("mcp-protocol-version","2025-11-25".into())].into_iter().map(|(k,v)|(k.into(),v)).collect();
+            process(Http{method:"POST".into(),path:"/mcp".into(),headers:h,body:serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params})).unwrap()},&cfg,&dispatch(),&||true)
+        };
+        let (status,r)=send(&t,"tools/list",json!({}));
+        assert_eq!(status,200);
+        assert!(r.unwrap()["result"]["tools"].as_array().unwrap().iter().all(|x|scoped_tool(x["name"].as_str().unwrap())));
+        assert_eq!(send(&t,"tools/call",json!({"name":"admin_command"})).0,403);
+        std::fs::remove_file(p).unwrap();
+        assert_eq!(send(&t,"tools/list",json!({})).0,401);
+        assert_eq!(send(&cfg.token,"tools/list",json!({})).0,200);
+    }
     #[test]
     fn authentication_precedes_discovery_and_origin_is_checked() {
         let cfg = Config {
             token: "ab".repeat(32),
             authority: "localhost:1234".into(),
+            scoped_token_file: None,
         };
         let mut h = headers();
         h.insert("host".into(), cfg.authority.clone());
